@@ -161,6 +161,25 @@ object Dlna {
         return try {
             val dbf = DocumentBuilderFactory.newInstance()
             dbf.isNamespaceAware = false
+            // Hardened fork: device descriptions come from an
+            // SSDP-advertised URL on the LAN — parse them with XXE
+            // fully disabled. Normal UPnP descriptions carry no
+            // DOCTYPE, so disallowing it costs nothing.
+            dbf.setFeature(
+                "http://apache.org/xml/features/disallow-doctype-decl", true,
+            )
+            dbf.setFeature(
+                "http://xml.org/sax/features/external-general-entities", false,
+            )
+            dbf.setFeature(
+                "http://xml.org/sax/features/external-parameter-entities", false,
+            )
+            dbf.setFeature(
+                "http://apache.org/xml/features/nonvalidating/load-external-dtd",
+                false,
+            )
+            dbf.isXIncludeAware = false
+            dbf.isExpandEntityReferences = false
             val doc = dbf.newDocumentBuilder().parse(xml.byteInputStream())
             val udn = doc.getElementsByTagName("UDN").item(0)?.textContent?.trim()
                 ?: return null

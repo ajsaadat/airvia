@@ -52,8 +52,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
 import com.opus.airvia.dlna.Dlna
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlinx.coroutines.delay
@@ -70,9 +68,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val REQ_NOTIF = 43
 
-        /** Intent extra (String): speaker name/IP to auto-cast to —
-         *  set by the Tasker/MacroDroid receiver (1.3.0). */
-        const val EXTRA_AUTO_CAST = "com.opus.airvia.AUTO_CAST"
 
         /** Splash plays once per process, not per activity recreate. */
         private var splashShownThisProcess = false
@@ -108,11 +103,7 @@ class MainActivity : ComponentActivity() {
     private var doctorSpeaker by mutableStateOf<Speaker?>(null)
     private var doctorSteps by mutableStateOf<List<DoctorStep>>(emptyList())
     private var doctorRunning by mutableStateOf(false)
-    private var updateOffer by mutableStateOf<UpdateCheck.ReleaseInfo?>(null)
-    private var updateStatus by mutableStateOf("")
     private var showSplash by mutableStateOf(false)
-    private var pendingAutoCast by mutableStateOf<String?>(null)
-    private var autoCastDeadlineMs: Long = 0
 
     // Compose-observable UI state (written from engine/discovery callbacks).
     private var tab by mutableStateOf(0)
@@ -246,7 +237,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             AirviaTheme(themeMode) {
                 LaunchedEffect(Unit) {
-                    maybeCheckUpdates(force = false)
                     while (true) {
                         syncFromEngine()
                         nowPlaying = NowPlaying.current
@@ -257,7 +247,6 @@ class MainActivity : ComponentActivity() {
                         }
                         if (tab == 2) logLines = LogBus.snapshot()
                         if (tab == 1) refreshLipSyncValues()
-                        resolvePendingAutoCast()
                         refreshProtocolPrefs()
                         delay(400)
                     }
@@ -275,45 +264,7 @@ class MainActivity : ComponentActivity() {
                 PinPromptDialog()
                 SpeakerOptionsDialog()
                 DoctorDialog()
-                UpdateDialog()
             }
-        }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        handleAutoCastIntent(intent)
-    }
-
-    private fun handleAutoCastIntent(intent: Intent?) {
-        val q = intent?.getStringExtra(EXTRA_AUTO_CAST)?.trim()
-        if (!q.isNullOrEmpty()) {
-            pendingAutoCast = q
-            autoCastDeadlineMs = System.currentTimeMillis() + 20_000
-            LogBus.log("[ui] automation cast request: '$q'")
-        }
-    }
-
-    /** Resolve a pending automation cast once discovery (or the
-     *  remembered last speaker) can match the query. */
-    private fun resolvePendingAutoCast() {
-        val q = pendingAutoCast ?: return
-        if (System.currentTimeMillis() > autoCastDeadlineMs) {
-            LogBus.log("[ui] automation cast: '$q' not found in time")
-            pendingAutoCast = null
-            return
-        }
-        // Prefer a live discovery match over the remembered
-        // speaker (1.3.18, issue #11): the remembered address may
-        // be stale after a DHCP move; beginCast re-resolves either
-        // way, but the live object is the proven endpoint.
-        val live = airplaySpeakers + dlnaSpeakers + castSpeakers
-        val match = live.firstOrNull { AutomationIntents.matches(it, q) }
-            ?: lastSpeaker?.takeIf { AutomationIntents.matches(it, q) }
-        if (match != null) {
-            pendingAutoCast = null
-            LogBus.log("[ui] automation cast -> '${match.name}'")
-            beginCast(match)
         }
     }
 
@@ -329,84 +280,6 @@ class MainActivity : ComponentActivity() {
         }
         if (m != protocolPrefs) protocolPrefs = m
         if (paired != pairings) pairings = paired
-    }
-
-    // ------------------------------------------------------------------
-    // Update checker (1.3.0): stable GitHub releases only; test
-    // pre-releases are never offered (UpdateCheck owns the rule).
-    // ------------------------------------------------------------------
-
-    private fun maybeCheckUpdates(force: Boolean) {
-        val now = System.currentTimeMillis()
-        if (!force && now - Prefs.lastUpdateCheckMs(this) < 24 * 60 * 60 * 1000L) {
-            return
-        }
-        Prefs.saveLastUpdateCheckMs(this, now)
-        if (force) updateStatus = "Checking…"
-        thread(name = "airvia-update-check", isDaemon = true) {
-            try {
-                val conn = URL(UpdateCheck.RELEASES_API)
-                    .openConnection() as HttpURLConnection
-                conn.setRequestProperty("User-Agent", "Airvia")
-                conn.connectTimeout = 8000
-                conn.readTimeout = 8000
-                val json = conn.inputStream.bufferedReader().readText()
-                val releases = UpdateCheck.parseReleases(json)
-                val curTag = "v" + (try {
-                    packageManager.getPackageInfo(packageName, 0).versionName
-                } catch (_: Exception) {
-                    null
-                } ?: "1.3.0")
-                val offer = UpdateCheck.findUpdate(curTag, releases)
-                runOnUiThread {
-                    if (offer != null) {
-                        updateOffer = offer
-                        updateStatus = "${offer.tag} is available"
-                    } else if (force) {
-                        updateStatus = "You're on the latest stable version."
-                    }
-                }
-            } catch (e: Exception) {
-                if (force) {
-                    runOnUiThread {
-                        updateStatus = "Couldn't check (no connection?)"
-                    }
-                }
-                LogBus.log("[ui] update check failed: ${e.message}")
-            }
-        }
-    }
-
-    @Composable
-    private fun UpdateDialog() {
-        val offer = updateOffer ?: return
-        AlertDialog(
-            onDismissRequest = { updateOffer = null },
-            title = { Text("Update available") },
-            text = {
-                Text(
-                    "${offer.name} is on GitHub. Airvia never installs " +
-                        "anything itself — the release page has the APK.",
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    try {
-                        startActivity(
-                            Intent(
-                                Intent.ACTION_VIEW,
-                                android.net.Uri.parse(offer.url),
-                            ),
-                        )
-                    } catch (_: Exception) {
-                    }
-                    updateOffer = null
-                }) { Text("Open release page") }
-            },
-            dismissButton = {
-                TextButton(onClick = { updateOffer = null }) { Text("Later") }
-            },
-        )
     }
 
     override fun onResume() {
@@ -788,8 +661,6 @@ class MainActivity : ComponentActivity() {
                             Prefs.saveLipSyncMs(this@MainActivity, sp, clamped)
                             CastEngine.setDelay(sp, clamped)
                         },
-                        updateStatus = updateStatus,
-                        onCheckUpdates = { maybeCheckUpdates(force = true) },
                     )
                     else -> LogScreen(
                         lines = logLines,

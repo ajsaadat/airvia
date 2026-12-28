@@ -63,8 +63,6 @@ fun TuneScreen(
     onHiRes: (Boolean) -> Unit = {},
     autoReconnect: Boolean = true,
     onAutoReconnect: (Boolean) -> Unit = {},
-    updateStatus: String = "",
-    onCheckUpdates: () -> Unit = {},
     // Chromecast fix toggles (1.3.9, issue #9) — one kill switch per
     // fix, all ON by default; see cast/CastSessionLogic.Toggles.
     castFixEndZombie: Boolean = true,
@@ -497,60 +495,6 @@ fun TuneScreen(
                             )
                         }
                     }
-                }
-            }
-        }
-
-        // --- Updates + automation (1.3.0) ----------------------------------
-        item {
-            Text(
-                "Updates & automation",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                ),
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "Check for updates",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                updateStatus.ifEmpty {
-                                    "Stable releases from GitHub. Test builds " +
-                                        "are never offered here."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        TextButton(onClick = onCheckUpdates) { Text("Check now") }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        "Tasker / MacroDroid: send a broadcast to " +
-                            "com.opus.airvia.action.CAST_SPEAKER (extra " +
-                            "\"speaker\" = name or IP), STOP_CAST, SET_VOLUME " +
-                            "(extra \"volume\" 0-100) or STEP_VOLUME (extra " +
-                            "\"delta\"). Casting still shows Android's " +
-                            "capture-consent prompt unless a cast is already " +
-                            "running — that's a platform rule. Any app on this " +
-                            "phone can send these broadcasts; they can only " +
-                            "start/stop casts and change speaker volume.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         }

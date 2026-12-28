@@ -3,6 +3,8 @@ package com.opus.airvia
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.MessageDigest
+import java.security.SecureRandom
 import kotlin.concurrent.thread
 
 /**
@@ -13,6 +15,13 @@ import kotlin.concurrent.thread
  *
  * The WAV header uses the 0xFFFFFFFF RIFF/data sizes of a streaming WAV;
  * ffmpeg-based renderers (Sonos, most DLNA stacks) play it indefinitely.
+ *
+ * Hardened fork: the stream lives under a random per-session token path
+ * (/<token>/stream.wav, regenerated on every [start]) so other devices
+ * on the LAN cannot pull the captured audio by guessing a fixed URL.
+ * The server is also started lazily by the service — only when a
+ * DLNA/Chromecast session actually asks for [streamUrl] — so an
+ * AirPlay-only cast never opens this port at all.
  */
 class StreamServer(private val broadcast: BroadcastCapture) {
     companion object {
@@ -25,31 +34,47 @@ class StreamServer(private val broadcast: BroadcastCapture) {
     private var serverSocket: ServerSocket? = null
     private val clients = mutableSetOf<Socket>()
 
-    fun streamUrl(): String = "http://${NetUtil.localIp()}:$PORT$PATH"
+    /** Random path token for this server session; empty when stopped. */
+    @Volatile
+    private var token: String = ""
 
+    fun streamUrl(): String = "http://${NetUtil.localIp()}:$PORT/$token$PATH"
+
+    @Synchronized
     fun start() {
         if (running) return
+        token = newToken()
+        val ss = try {
+            ServerSocket(PORT)
+        } catch (e: Exception) {
+            LogBus.log("[http] server failed: ${e.message}")
+            token = ""
+            return
+        }
+        serverSocket = ss
         running = true
+        // Never log the token: diagnostics bundles are user-shareable.
+        LogBus.log("[http] stream server on :$PORT (token path)")
         thread(name = "airvia-http") {
-            try {
-                val ss = ServerSocket(PORT)
-                serverSocket = ss
-                LogBus.log("[http] stream server on :$PORT$PATH")
-                while (running) {
-                    val client = try {
-                        ss.accept()
-                    } catch (_: Exception) {
-                        break
-                    }
-                    synchronized(clients) { clients.add(client) }
-                    thread(name = "airvia-http-client", isDaemon = true) {
-                        serve(client)
-                    }
+            while (running) {
+                val client = try {
+                    ss.accept()
+                } catch (_: Exception) {
+                    break
                 }
-            } catch (e: Exception) {
-                LogBus.log("[http] server failed: ${e.message}")
+                synchronized(clients) { clients.add(client) }
+                thread(name = "airvia-http-client", isDaemon = true) {
+                    serve(client)
+                }
             }
         }
+    }
+
+    private fun newToken(): String {
+        val bytes = ByteArray(18) // 144 bits, URL-safe base64 below
+        SecureRandom().nextBytes(bytes)
+        return java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(bytes)
     }
 
     private fun serve(client: Socket) {
@@ -71,9 +96,22 @@ class StreamServer(private val broadcast: BroadcastCapture) {
             }
             val requestLine = raw.toByteArray().toString(Charsets.US_ASCII)
                 .lineSequence().firstOrNull() ?: ""
-            LogBus.log("[http] $requestLine from ${client.inetAddress?.hostAddress}")
+            // Request target is the second token of "GET <target> HTTP/1.1".
+            // Compare the full token path in constant time; log only the
+            // outcome, never the target (it carries the token).
+            val target = requestLine.split(' ').getOrNull(1) ?: ""
+            val path = target.substringBefore('?')
+            val expected = "/$token$PATH"
+            val authorized = token.isNotEmpty() && MessageDigest.isEqual(
+                path.toByteArray(Charsets.US_ASCII),
+                expected.toByteArray(Charsets.US_ASCII),
+            )
+            LogBus.log(
+                "[http] ${if (authorized) "stream" else "rejected"} request " +
+                    "from ${client.inetAddress?.hostAddress}",
+            )
             val out = client.getOutputStream()
-            if (!requestLine.contains(PATH)) {
+            if (!authorized) {
                 out.write(
                     ("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
                         .toByteArray(Charsets.US_ASCII),
@@ -111,6 +149,7 @@ class StreamServer(private val broadcast: BroadcastCapture) {
 
     fun stop() {
         running = false
+        token = ""
         try { serverSocket?.close() } catch (_: Exception) {}
         serverSocket = null
         synchronized(clients) {

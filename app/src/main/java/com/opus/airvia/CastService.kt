@@ -245,8 +245,11 @@ class CastService : Service() {
         capture = cap
         broadcast = hub
 
+        // Hardened fork: do not start the LAN stream server here. It is
+        // started lazily by streamUrlProvider below, i.e. only when a
+        // DLNA/Chromecast session asks for the URL. AirPlay-only casts
+        // (the fork's target use) never open port 8899.
         val server = StreamServer(hub)
-        server.start()
         streamServer = server
 
         VolumeKeys.init(this)
@@ -267,7 +270,10 @@ class CastService : Service() {
         // 1.3.2: per-speaker mute persistence.
         CastEngine.muteSaver = { sp, state -> Prefs.saveMuteState(this, sp, state) }
         CastEngine.muteLoader = { sp -> Prefs.muteStateFor(this, sp) }
-        CastEngine.streamUrlProvider = { server.streamUrl() }
+        CastEngine.streamUrlProvider = {
+            server.start() // idempotent; binds before returning the URL
+            server.streamUrl()
+        }
         // HAP persistent pairing (PIN pairing): identity + credentials
         // from Prefs, PIN entry bridged to the activity's dialog, and
         // the placeholder track info for metadata-less sessions.

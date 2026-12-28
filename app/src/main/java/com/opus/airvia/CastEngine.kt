@@ -1418,7 +1418,7 @@ object CastEngine {
         if (ss.volumePct != 100) live.setVolumePct(ss.volumePct)
         ss.protocol = "DLNA"
         ss.state = State.STREAMING
-        LogBus.log("[engine] DLNA streaming to '${sp.name}' via $url")
+        LogBus.log("[engine] DLNA streaming to '${sp.name}'")
         notifyChanged()
         live.awaitStop()
     }
@@ -1487,7 +1487,7 @@ object CastEngine {
         if (ss.volumePct != 100) live.setVolumePct(ss.volumePct)
         ss.protocol = "Chromecast"
         ss.state = State.STREAMING
-        LogBus.log("[engine] Chromecast streaming to '${sp.name}' via $url")
+        LogBus.log("[engine] Chromecast streaming to '${sp.name}'")
         notifyChanged()
         // The starter's session lives until stop() is called on it; park
         // this thread while the session is registered.

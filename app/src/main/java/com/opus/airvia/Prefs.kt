@@ -466,14 +466,6 @@ object Prefs {
             .apply()
     }
 
-    // --- Update checker (1.3.0) --------------------------------------------------
-
-    fun lastUpdateCheckMs(ctx: Context): Long =
-        prefs(ctx).getLong("update_check_ms", 0L)
-
-    fun saveLastUpdateCheckMs(ctx: Context, ms: Long) {
-        prefs(ctx).edit().putLong("update_check_ms", ms).apply()
-    }
 }
 
 /** Tiny hex codec for stored key material (Prefs-local). */
